@@ -42,4 +42,5 @@ fieldset{padding:0;border:0;margin:0}label[for=email]{display:block;margin:8px 0
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid #a9c5ff;outline-offset:2px}
 button:disabled{opacity:.55;cursor:not-allowed}.inline{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
 #notes{min-height:130px}.smallmsg{font-size:.9rem;color:var(--muted);margin:8px 0}
+.sync-code{display:block;overflow-wrap:anywhere;padding:12px;background:#090d15;border:1px solid var(--line);border-radius:9px;font:700 1rem/1.5 monospace;user-select:all}
 @media(max-width:600px){.topbar{align-items:flex-start}header h1{letter-spacing:.04em}main{margin-top:12px}.panel{margin:12px 0}.day{margin:12px 0}input[type=search]{width:100%}.controls>*{flex:1}}
