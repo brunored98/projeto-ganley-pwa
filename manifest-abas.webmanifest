@@ -1,0 +1,23 @@
+{
+  "name": "Projeto Ganley — Abas separadas",
+  "short_name": "Ganley Abas",
+  "start_url": "./PROJETO_GANLEY_ABAS_SEPARADAS.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#100d0e",
+  "theme_color": "#100d0e",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
