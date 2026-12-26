@@ -1,6 +1,7 @@
 {
-  "name": "Projeto Ganley — Abas separadas",
-  "short_name": "Ganley Abas",
+  "id": "./PROJETO_GANLEY_ABAS_SEPARADAS.html",
+  "name": "Projeto Ganley privado",
+  "short_name": "Ganley",
   "start_url": "./PROJETO_GANLEY_ABAS_SEPARADAS.html",
   "scope": "./",
   "display": "standalone",
