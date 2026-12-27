@@ -1,6 +1,6 @@
 # PROJETO GANLEY | PWA (pt-PT)
 
-Código estático, responsivo e instalável. Mantém as **10 regras**, os **22 hábitos**, os **378 dias**, os **domingos de descanso**, as estatísticas e o diário do ficheiro fornecido. Inclui gravação local, sincronização com um código secreto, importação e exportação. A página separada das abas usa login Google para guardar o HTML original e o seu progresso numa área Supabase privada por conta.
+Código estático, responsivo e instalável. Mantém as **10 regras**, os **22 hábitos**, os **378 dias**, os **domingos de descanso**, as estatísticas e o diário do ficheiro fornecido. Inclui gravação local, sincronização com um código secreto, importação e exportação. A página separada das abas também usa um código secreto para guardar e sincronizar o HTML original e o seu progresso.
 
 Como ainda não começaste a usar a aplicação, não precisas de migrar dados. As opções de importação e exportação continuam disponíveis para cópias futuras.
 
@@ -13,10 +13,10 @@ O ficheiro original está em `original/PROJETO_GANLEY_REGRAS_DARK.html` e não f
 1. Cria um projeto em <https://supabase.com/dashboard>, ou abre o projeto existente.
 2. Abre **SQL Editor → New query**, cola **todo o conteúdo de `schema.sql`** e executa. Cria as tabelas privadas e funções de sincronização. Se não tiveres permissão, pede ao proprietário/administrador da organização para executar o ficheiro.
 3. A aplicação publicada já tem o **Project URL** e a **Publishable key** em `config.js`. Para usar outro projeto, substitui esses valores. Nunca uses uma chave `service_role` ou `secret` no frontend.
-4. A PWA principal continua a usar o código secreto e não precisa de Email Auth.
-5. Para usar **Continuar com Google** na página privada, cria um cliente OAuth do tipo Web na Google Cloud Console. Usa o URL de callback apresentado pelo Supabase como URI de redirecionamento autorizado.
-6. Ativa Google em **Authentication → Sign In / Providers** no Supabase e introduz o Client ID/Secret ali. Em **Authentication → URL Configuration → Redirect URLs**, permite `https://brunored98.github.io/projeto-ganley-pwa/PROJETO_GANLEY_ABAS_SEPARADAS.html`. Guarda o Client Secret apenas no painel do Supabase — nunca no repositório nem no chat.
-7. Depois de entrar com Google, escolhe o HTML original no ecrã privado; a página guarda-o e sincroniza o progresso na tabela `ganley_private_pages`, com RLS limitado à conta autenticada. O HTML e o progresso ficam no Supabase, não no Google Drive.
+4. Não é necessário ativar Google OAuth nem criar uma conta para sincronizar.
+5. Na página `PROJETO_GANLEY_ABAS_SEPARADAS.html`, escolhe **Criar código novo** e guarda o código de 43 caracteres. Para abrir os mesmos dados noutro dispositivo, usa **Usar código** e introduz exatamente o mesmo código.
+6. Se o código ainda não tiver HTML, escolhe o ficheiro original nessa página. O HTML e o progresso são guardados nos registos privados de sincronização do Supabase, associados ao hash do código.
+7. O HTML e as tarefas da página separada usam chaves próprias (`html`, `a:` e `s:`), para não se misturarem com as tarefas e o diário da PWA principal, mesmo que uses o mesmo código.
 
 ## 3. Testar no computador
 
@@ -40,7 +40,7 @@ Nota: a importação apenas traz os dias, tarefas e nota da versão antiga. **N�
 
 ## 5. Publicar a PWA
 
-Publica os ficheiros da aplicação (`index.html`, `app.js`, `config.js`, `habits.js`, `manifest.webmanifest`, `styles.css`, `sw.js`, `PROJETO_GANLEY_ABAS_SEPARADAS.html`, `private-page.js`, `manifest-abas.webmanifest` e as pastas `icons/` e `vendor/`), sem colocar `index.html` dentro de uma subpasta adicional. O HTML original é carregado pelo utilizador para a área privada depois de iniciar sessão; não o coloques no repositório público. A pasta `original/` não é necessária para o site; podes mantê-la apenas no teu computador. Algumas opções:
+Publica os ficheiros da aplicação (`index.html`, `app.js`, `config.js`, `habits.js`, `manifest.webmanifest`, `styles.css`, `sw.js`, `PROJETO_GANLEY_ABAS_SEPARADAS.html`, `private-page.js`, `manifest-abas.webmanifest` e as pastas `icons/` e `vendor/`), sem colocar `index.html` dentro de uma subpasta adicional. O HTML original é escolhido pelo utilizador e guardado online apenas depois de introduzir um código; não o coloques no repositório público. A pasta `original/` não é necessária para o site; podes mantê-la apenas no teu computador. Algumas opções:
 
 - **Netlify:** no painel, cria um site com a opção de publicar uma pasta por arrastar e largar. Prepara uma cópia de publicação apenas com os ficheiros e pastas indicados acima e arrasta-a (diretório raiz correto).
 - **GitHub Pages:** coloca os ficheiros num repositório GitHub, ativa Pages com deployment da branch e usa o URL indicado (`https://utilizador.github.io/repositorio/`).
@@ -66,7 +66,7 @@ Não existe APK ou IPA separado: a mesma PWA funciona como site e como aplicaç�
 - O botão **Repor dados deste perfil** apaga os dados locais e, se estiveres ligado por código, também os registos online. O botão **Revogar código** apaga a conta de sincronização e invalida o código.
 - A chave **Publishable** é pública por definição; **NUNCA** incluas a `service_role` ou chaves `secret` no site. As tabelas não permitem acesso direto; as funções validam o código e aceitam apenas lotes de dados válidos.
 - O URL e a Publishable key já estão configurados. A sincronização só funciona depois de executar `schema.sql` no projeto Supabase; confirma-a em dois dispositivos antes de dependeres dela.
-- A página privada pede autenticação Google e guarda o HTML original e os dados do utilizador em `ganley_private_pages`. A política RLS limita a leitura e escrita ao `user_id` da sessão autenticada. A página e o manifest públicos não contêm o HTML original.
+- A página privada guarda o HTML original na chave `html` e sincroniza o progresso nas chaves `a:` e `s:` do código escolhido. O código funciona como palavra-passe: qualquer pessoa que o obtenha pode aceder aos dados associados. A página e o manifest públicos não contêm o HTML original.
 
 ## Referências
 

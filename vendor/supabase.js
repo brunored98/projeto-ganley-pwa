@@ -52,5 +52,5 @@ export function createClient(url, key) {
   },
   async upsert(values,{onConflict}={}){try{const params=new URLSearchParams();if(onConflict)params.set('on_conflict',onConflict);const suffix=params.toString()?'?'+params.toString():'';const data=await request('/rest/v1/'+table+suffix,{method:'POST',body:values,prefer:'resolution=merge-duplicates,return=minimal'});return {data,error:null};}catch(error){return {data:null,error};}}
  });
- return {auth,from,async rpc(name,args){try{const data=await request('/rest/v1/rpc/'+name,{method:'POST',body:args});return {data,error:null};}catch(error){return {data:null,error};}}};
+ return {auth,from,async rpc(name,args,{auth:useAuth=true}={}){try{const data=await request('/rest/v1/rpc/'+name,{method:'POST',body:args,auth:useAuth});return {data,error:null};}catch(error){return {data:null,error};}}};
 }

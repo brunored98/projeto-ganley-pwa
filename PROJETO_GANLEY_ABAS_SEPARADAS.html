@@ -38,21 +38,34 @@
 <main>
   <header>
     <h1>PROJETO GANLEY</h1>
-    <p>Entra com Google para guardar o original e sincronizar o progresso entre dispositivos.</p>
-    <div class="row">
-      <button id="googleSignIn" type="button">Continuar com Google</button>
-      <button id="googleSignOut" class="secondary hidden" type="button">Terminar sessão</button>
-      <span id="accountLabel"></span>
+    <p>Cria um código secreto ou usa o mesmo código que já guardaste noutro dispositivo.</p>
+    <div id="codeLoggedOut">
+      <div class="row">
+        <button id="createCode" type="button">Criar código novo</button>
+      </div>
+      <form id="codeForm" class="row" style="margin-top:12px">
+        <label for="codeInput">Já tens um código?</label>
+        <input id="codeInput" type="text" inputmode="text" autocomplete="off" spellcheck="false" maxlength="43" placeholder="Cola aqui o código de 43 caracteres" style="flex:1;min-width:220px;min-height:44px;padding:10px;border:1px solid #654047;border-radius:9px;background:#100d0e;color:#f4eeee">
+        <button id="useCode" class="secondary" type="submit">Usar código</button>
+      </form>
     </div>
-    <p id="status" class="status" role="status" aria-live="polite">A preparar o acesso privado…</p>
+    <div id="codeLoggedIn" class="hidden">
+      <p>O teu código secreto:</p>
+      <div class="row">
+        <code id="syncCodeValue" style="overflow-wrap:anywhere;user-select:all"></code>
+        <button id="copyCode" class="secondary" type="button">Copiar código</button>
+        <button id="forgetCode" class="secondary" type="button">Desligar neste dispositivo</button>
+      </div>
+    </div>
+    <p id="status" class="status" role="status" aria-live="polite">A preparar a sincronização…</p>
   </header>
 
   <section id="uploadPanel" class="hidden">
     <h2>O teu HTML original</h2>
-    <p>Escolhe o ficheiro original, sem o alterar. O ficheiro e o progresso ficam numa área privada da tua conta Supabase; não são incluídos no GitHub Pages público.</p>
+    <p>Escolhe o ficheiro original, sem o alterar. O HTML e o progresso ficam guardados online associados ao teu código secreto, não no site público.</p>
     <div class="row">
       <label class="file-button">Escolher ficheiro HTML<input id="originalFile" type="file" accept=".html,text/html"></label>
-      <button id="saveOriginal" type="button" disabled>Guardar cópia privada</button>
+      <button id="saveOriginal" type="button" disabled>Guardar com este código</button>
     </div>
   </section>
 
@@ -61,12 +74,13 @@
       <h2 style="flex:1">A tua página privada</h2>
       <button id="syncNow" class="secondary" type="button">Sincronizar agora</button>
       <button id="replaceOriginal" class="secondary" type="button">Escolher outro HTML</button>
+      <button id="revokeCode" class="secondary" type="button">Revogar código e apagar online</button>
     </div>
     <iframe id="pageFrame" title="Projeto Ganley privado" sandbox="allow-scripts allow-modals"></iframe>
   </section>
 
   <section>
-    <p class="warning">O login Google é fornecido pelo Supabase. Antes do primeiro acesso, o administrador tem de ativar o fornecedor Google e executar a versão atualizada de <code>schema.sql</code>.</p>
+    <p class="warning">O código é uma chave secreta: qualquer pessoa que o tenha pode ler e alterar o HTML e o progresso sincronizados. Guarda-o num local seguro. Antes de usar, executa a versão atualizada de <code>schema.sql</code> no projeto Supabase.</p>
   </section>
 </main>
 <script type="module" src="./private-page.js"></script>
