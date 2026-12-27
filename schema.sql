@@ -116,11 +116,16 @@ begin
   k:=r->>'item_key'; val:=r->'data_value'; ts_text:=r->>'changed_at_ms';
   if ts_text is null or ts_text !~ '^(0|[1-9][0-9]*)$' then raise exception 'Registo invalido'; end if;
   ts:=ts_text::bigint;
-  if k is null or not (k='notes' or k ~ '^c:([0-9]|[1-9][0-9]{1,2}):([0-9]|1[0-9]|2[01])$')
+  if k is null or not (k='notes' or k='html'
+    or k ~ '^c:([0-9]|[1-9][0-9]{1,2}):([0-9]|1[0-9]|2[01])$'
+    or k ~ '^a:([0-9]|[1-9][0-9]{1,2}):(0|[1-9]|1[0-5])$'
+    or k ~ '^s:[0-9]$')
     or (k like 'c:%' and split_part(k,':',2)::int >= 378)
+    or (k like 'a:%' and split_part(k,':',2)::int >= 378)
     or ts>floor(extract(epoch from clock_timestamp())*1000)::bigint+86400000
     or (k='notes' and (jsonb_typeof(val) is distinct from 'string' or length(val #>> '{}')>100000))
-    or (k<>'notes' and jsonb_typeof(val) is distinct from 'boolean')
+    or (k='html' and (jsonb_typeof(val) is distinct from 'string' or length(val #>> '{}')>250000))
+    or (k not in ('notes','html') and jsonb_typeof(val) is distinct from 'boolean')
   then raise exception 'Registo invalido'; end if;
   insert into public.ganley_sync_records(code_hash,item_key,data_value,changed_at_ms)
   values(v_hash,k,val,ts)
@@ -154,19 +159,3 @@ begin
 end $$;
 revoke all on function public.ganley_sync_revoke(text) from public, anon, authenticated;
 grant execute on function public.ganley_sync_revoke(text) to anon, authenticated;
-
-create table if not exists public.ganley_private_pages (
- user_id uuid primary key references auth.users(id) on delete cascade,
- html_content text not null check (octet_length(html_content) between 1 and 250000),
- progress_state jsonb not null default '{}'::jsonb
-  check (jsonb_typeof(progress_state) = 'object' and octet_length(progress_state::text) <= 1000000),
- updated_at timestamptz not null default now()
-);
-alter table public.ganley_private_pages enable row level security;
-revoke all on public.ganley_private_pages from public, anon, authenticated;
-grant select, insert, update on public.ganley_private_pages to authenticated;
-drop policy if exists "Aceder apenas a pagina privada propria" on public.ganley_private_pages;
-create policy "Aceder apenas a pagina privada propria"
- on public.ganley_private_pages for all to authenticated
- using ((select auth.uid()) = user_id)
- with check ((select auth.uid()) = user_id);

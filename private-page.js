@@ -3,39 +3,50 @@ import { SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from './config.js';
 
 const PROGRESS_KEY = 'ganley378ProgressV1';
 const SHOPPING_KEY = 'ganleyFoodShoppingV1';
-const CACHE_PREFIX = 'ganley_private_page_v1_';
+const SYNC_CODE_KEY = 'ganley_private_sync_code_v1';
+const CACHE_PREFIX = 'ganley_private_page_v2_';
 const MAX_HTML_SIZE = 250000;
 const el = id => document.getElementById(id);
 const configured = /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(SUPABASE_URL) && /^(sb_publishable_|eyJ)/.test(SUPABASE_PUBLISHABLE_KEY);
 let client = null;
-let user = null;
+let syncCode = null;
+let profile = 'guest';
 let htmlContent = '';
 let entries = {};
 let timer = null;
 let syncing = false;
 let syncAgain = false;
-let loadedUserId = null;
-let htmlChanged = false;
 let frameToken = '';
-let loadSequence = 0;
 
 function status(message, warning = false) {
   el('status').textContent = message;
   el('status').classList.toggle('warning', warning);
 }
 
+function validCode(code) {
+  return typeof code === 'string' && /^[A-Za-z0-9_-]{43}$/.test(code);
+}
+
 function validKey(key) {
-  let match = /^c:(\d+):(\d+)$/.exec(key);
+  if (key === 'html') return true;
+  let match = /^a:(\d+):(\d+)$/.exec(key);
   if (match) return Number(match[1]) < 378 && Number(match[2]) < 16;
   match = /^s:(\d+)$/.exec(key);
   return !!match && Number(match[1]) < 10;
+}
+
+function validValue(key, value) {
+  return key === 'html'
+    ? typeof value === 'string' && value.length > 0 && value.length <= MAX_HTML_SIZE
+    : typeof value === 'boolean';
 }
 
 function normalizedEntries(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const result = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (validKey(key) && entry && typeof entry.value === 'boolean' && Number.isSafeInteger(entry.changed_at) && entry.changed_at >= 0) {
+    if (validKey(key) && entry && validValue(key, entry.value) &&
+        Number.isSafeInteger(entry.changed_at) && entry.changed_at >= 0) {
       result[key] = { value: entry.value, changed_at: entry.changed_at };
     }
   }
@@ -50,13 +61,18 @@ function mergeEntries(first, second) {
   return result;
 }
 
-function cacheKey() {
-  return CACHE_PREFIX + user.id;
+async function profileForCode(code) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(code));
+  return 'code_' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function readCache() {
+function cacheKey(forProfile = profile) {
+  return CACHE_PREFIX + forProfile;
+}
+
+function readCache(forProfile = profile) {
   try {
-    const saved = JSON.parse(localStorage.getItem(cacheKey()) || '{}');
+    const saved = JSON.parse(localStorage.getItem(cacheKey(forProfile)) || '{}');
     return saved && typeof saved === 'object' ? saved : {};
   } catch {
     return {};
@@ -73,11 +89,19 @@ function writeCache() {
   }
 }
 
+function setCodeUi() {
+  const connected = validCode(syncCode);
+  el('codeLoggedOut').classList.toggle('hidden', connected);
+  el('codeLoggedIn').classList.toggle('hidden', !connected);
+  el('syncCodeValue').textContent = connected ? syncCode : '';
+  el('revokeCode').classList.toggle('hidden', !connected);
+}
+
 function snapshots() {
   const checks = {};
   const shopping = Array(10).fill(false);
   for (const [key, entry] of Object.entries(entries)) {
-    if (key.startsWith('c:')) {
+    if (key.startsWith('a:')) {
       const [, day, task] = key.split(':').map(Number);
       if (!checks[day]) checks[day] = Array(16).fill(false);
       checks[day][task] = entry.value;
@@ -99,7 +123,7 @@ function bridgeScript(token) {
 function renderPage() {
   if (!htmlContent) {
     el('pagePanel').classList.add('hidden');
-    el('uploadPanel').classList.remove('hidden');
+    el('uploadPanel').classList.toggle('hidden', !syncCode);
     return;
   }
   const frame = el('pageFrame');
@@ -124,7 +148,7 @@ function ingestSnapshot(key, raw) {
       const values = Array.isArray(parsed[day]) ? parsed[day] : [];
       for (let task = 0; task < 16; task++) {
         const next = values[task] === true;
-        const itemKey = `c:${day}:${task}`;
+        const itemKey = `a:${day}:${task}`;
         const previous = entries[itemKey]?.value === true;
         if (next !== previous) {
           entries[itemKey] = { value: next, changed_at: Math.max(now, (entries[itemKey]?.changed_at || 0) + 1) };
@@ -150,12 +174,12 @@ function ingestSnapshot(key, raw) {
 }
 
 window.addEventListener('message', event => {
-  if (!user || event.source !== el('pageFrame').contentWindow || event.origin !== 'null' || event.data?.token !== frameToken) return;
+  if (event.source !== el('pageFrame').contentWindow || event.origin !== 'null' || event.data?.token !== frameToken) return;
   const message = event.data;
   if (message?.type === 'ganley-storage' && (message.key === PROGRESS_KEY || message.key === SHOPPING_KEY)) {
     ingestSnapshot(message.key, message.value);
   } else if (message?.type === 'ganley-clear') {
-    entries = {};
+    entries = Object.fromEntries(Object.entries(entries).filter(([key]) => key === 'html'));
     writeCache();
     queueSync();
   } else if (message?.type === 'ganley-storage-error') {
@@ -163,57 +187,78 @@ window.addEventListener('message', event => {
   }
 });
 
-async function readRemote(userId) {
-  const { data, error } = await client.from('ganley_private_pages')
-    .select('html_content, progress_state')
-    .eq('user_id', userId)
-    .maybeSingle();
-  if (error) throw error;
-  return data;
+async function readRemote(code) {
+  const rows = [];
+  for (let offset = 0; offset < 15000; offset += 500) {
+    const { data, error } = await client.rpc('ganley_sync_read', {
+      p_sync_code: code, p_offset: offset, p_limit: 500
+    }, { auth: false });
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < 500) break;
+  }
+  return rows;
+}
+
+function mergeRemote(rows) {
+  let changed = false;
+  for (const row of rows) {
+    const key = row.item_key;
+    const value = row.data_value;
+    const timestamp = Number(row.changed_at_ms);
+    if (!validKey(key) || !validValue(key, value) ||
+        !Number.isSafeInteger(timestamp) || timestamp < 0) continue;
+    if (!entries[key] || timestamp > entries[key].changed_at) {
+      entries[key] = { value, changed_at: timestamp };
+      if (key === 'html') htmlContent = value;
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 async function syncNow() {
-  if (!user || !htmlContent) return;
+  if (!client || !validCode(syncCode)) return;
   if (syncing) {
     syncAgain = true;
     return;
   }
+  clearTimeout(timer);
   if (!navigator.onLine) {
     status('Guardado neste dispositivo. A sincronização retoma quando houver Internet.');
     return;
   }
-  clearTimeout(timer);
-  const userId = user.id;
+  const code = syncCode;
   syncing = true;
-  status('A sincronizar com a tua conta…');
+  status('A sincronizar HTML e progresso…');
   try {
-    const remote = await readRemote(userId);
-    if (user?.id !== userId) return;
-    const originalChanged = htmlChanged;
     const previousHtml = htmlContent;
-    const previousEntries = JSON.stringify(entries);
-    if (remote?.progress_state) entries = mergeEntries(entries, remote.progress_state);
-    if (remote?.html_content && !htmlChanged) htmlContent = remote.html_content;
-    const refreshPage = originalChanged || htmlContent !== previousHtml || JSON.stringify(entries) !== previousEntries;
+    let changed = mergeRemote(await readRemote(code));
+    if (code !== syncCode) return;
+    if (changed) writeCache();
+    const records = Object.entries(entries)
+      .filter(([key, entry]) => validKey(key) && validValue(key, entry.value) && Number.isSafeInteger(entry.changed_at))
+      .map(([item_key, entry]) => ({ item_key, data_value: entry.value, changed_at_ms: entry.changed_at }));
+    for (let offset = 0; offset < records.length; offset += 250) {
+      const { error } = await client.rpc('ganley_sync_merge', {
+        p_sync_code: code, p_records: records.slice(offset, offset + 250)
+      }, { auth: false });
+      if (error) throw error;
+    }
+    changed = mergeRemote(await readRemote(code)) || changed;
+    if (code !== syncCode) return;
     writeCache();
-    const { error } = await client.from('ganley_private_pages').upsert({
-      user_id: userId,
-      html_content: htmlContent,
-      progress_state: entries,
-      updated_at: new Date().toISOString()
-    }, { onConflict: 'user_id' });
-    if (error) throw error;
-    if (user?.id !== userId) return;
-    htmlChanged = false;
-    if (refreshPage) renderPage();
-    status('Original e progresso sincronizados com a tua conta Google.');
+    if (changed || previousHtml !== htmlContent) renderPage();
+    status(htmlContent
+      ? 'HTML e progresso sincronizados. Podes usar este código noutro dispositivo.'
+      : 'Código pronto. Escolhe o HTML original para o guardar e sincronizar.');
   } catch (error) {
-    if (user?.id === userId) status('A sincronização falhou: ' + (error?.message || String(error)), true);
+    if (code === syncCode) status('A sincronização falhou: ' + (error?.message || String(error)), true);
   } finally {
     syncing = false;
     if (syncAgain) {
       syncAgain = false;
-      if (user && htmlContent) queueSync();
+      if (validCode(syncCode)) queueSync();
     }
   }
 }
@@ -221,6 +266,10 @@ async function syncNow() {
 function queueSync() {
   clearTimeout(timer);
   if (!writeCache()) return;
+  if (!validCode(syncCode)) {
+    status('Guardado apenas neste dispositivo. Liga um código para sincronizar.');
+    return;
+  }
   if (!navigator.onLine) {
     status('Guardado neste dispositivo. A sincronização retoma quando houver Internet.');
     return;
@@ -228,62 +277,127 @@ function queueSync() {
   timer = setTimeout(syncNow, 900);
 }
 
-async function loadAccount(session) {
-  const nextUser = session?.user || null;
-  if (user?.id !== nextUser?.id) {
-    loadSequence++;
-    clearTimeout(timer);
-    frameToken = '';
-    el('pageFrame').srcdoc = '';
-    htmlChanged = false;
+async function activateCode(code, includeCurrent = false, synchronize = true) {
+  const currentHtml = htmlContent;
+  const currentEntries = entries;
+  clearTimeout(timer);
+  syncCode = code;
+  profile = await profileForCode(code);
+  const cached = readCache();
+  htmlContent = typeof cached.html_content === 'string' ? cached.html_content : '';
+  entries = normalizedEntries(cached.progress_state);
+  if (includeCurrent) {
+    if (!htmlContent) htmlContent = currentHtml;
+    entries = mergeEntries(entries, currentEntries);
+    if (htmlContent && !entries.html) {
+      entries.html = { value: htmlContent, changed_at: Date.now() };
+    }
   }
-  user = nextUser;
-  const signedIn = !!user;
-  el('googleSignIn').classList.toggle('hidden', signedIn);
-  el('googleSignOut').classList.toggle('hidden', !signedIn);
-  el('accountLabel').textContent = signedIn ? (user.email || 'Conta Google ligada') : '';
-  el('uploadPanel').classList.add('hidden');
-  el('pagePanel').classList.add('hidden');
-  if (!signedIn) {
-    htmlContent = '';
-    entries = {};
-    loadedUserId = null;
-    status('Entra com Google para abrir o teu espaço privado.');
+  localStorage.setItem(SYNC_CODE_KEY, code);
+  setCodeUi();
+  writeCache();
+  renderPage();
+  if (synchronize) await syncNow();
+}
+
+function generateCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function createCode() {
+  if (!client) {
+    status('A configuração Supabase não está disponível.', true);
     return;
   }
-  if (loadedUserId === user.id) return;
-  loadedUserId = user.id;
-  const userId = user.id;
-  const sequence = loadSequence;
-  status('A carregar a tua cópia privada…');
+  if (!navigator.onLine) {
+    status('É necessária uma ligação à Internet para criar o código.', true);
+    return;
+  }
+  const button = el('createCode');
+  button.disabled = true;
   try {
-    const cached = readCache();
-    const remote = navigator.onLine ? await readRemote(userId) : null;
-    if (sequence !== loadSequence || user?.id !== userId) return;
-    htmlContent = remote?.html_content || cached.html_content || '';
-    htmlChanged = false;
-    entries = mergeEntries(cached.progress_state, remote?.progress_state);
-    writeCache();
-    if (htmlContent) {
-      renderPage();
-      if (navigator.onLine) await syncNow();
-      else status('A usar a cópia local. A sincronização retoma quando houver Internet.');
-    } else {
-      el('uploadPanel').classList.remove('hidden');
-      status(remote ? 'A conta está pronta. Escolhe o HTML original para o guardar em privado.' : 'Escolhe o HTML original para iniciar a tua cópia privada.');
+    let code = '';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      code = generateCode();
+      const { data, error } = await client.rpc('ganley_sync_create', { p_sync_code: code }, { auth: false });
+      if (error) throw error;
+      if (data === true) break;
+      code = '';
     }
+    if (!code) throw Error('Não foi possível criar um código único. Tenta novamente.');
+    await activateCode(code, true);
+    status('Código criado. Copia-o e guarda-o num local seguro.');
   } catch (error) {
-    if (sequence !== loadSequence || user?.id !== userId) return;
-    const cached = readCache();
-    if (cached.html_content) {
-      htmlContent = cached.html_content;
-      htmlChanged = false;
-      entries = normalizedEntries(cached.progress_state);
-      renderPage();
-      status('Não foi possível ligar ao Supabase. A mostrar a cópia local: ' + (error?.message || String(error)), true);
-    } else {
-      status('Não foi possível abrir a conta: ' + (error?.message || String(error)), true);
-    }
+    status('Não foi possível criar o código: ' + (error?.message || String(error)), true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function useCode(event) {
+  event.preventDefault();
+  const code = el('codeInput').value.trim();
+  if (!validCode(code)) {
+    status('O código tem de ter 43 caracteres. Confirma e tenta novamente.', true);
+    return;
+  }
+  if (!client) {
+    status('A configuração Supabase não está disponível.', true);
+    return;
+  }
+  const button = el('useCode');
+  button.disabled = true;
+  try {
+    const { data, error } = await client.rpc('ganley_sync_code_exists', { p_sync_code: code }, { auth: false });
+    if (error) throw error;
+    if (data !== true) throw Error('Código não encontrado. Confirma-o ou cria um código novo.');
+    await activateCode(code);
+  } catch (error) {
+    status('Não foi possível usar o código: ' + (error?.message || String(error)), true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function copyCode() {
+  try {
+    await navigator.clipboard.writeText(syncCode);
+    status('Código copiado. Guarda-o num local seguro.');
+  } catch (error) {
+    status('Não foi possível copiar o código: ' + (error?.message || String(error)), true);
+  }
+}
+
+function forgetCode() {
+  if (!confirm('Desligar o código neste dispositivo? Os dados online e a cópia local não serão apagados.')) return;
+  clearTimeout(timer);
+  localStorage.removeItem(SYNC_CODE_KEY);
+  syncCode = null;
+  setCodeUi();
+  renderPage();
+  status('Código desligado. A cópia local foi mantida; os dados online continuam guardados.');
+}
+
+async function revokeCode() {
+  if (!validCode(syncCode) || !confirm('Apagar definitivamente do Supabase o código e todos os dados associados? A cópia deste dispositivo será mantida.')) return;
+  const code = syncCode;
+  const button = el('revokeCode');
+  button.disabled = true;
+  try {
+    const { error } = await client.rpc('ganley_sync_revoke', { p_sync_code: code }, { auth: false });
+    if (error) throw error;
+    localStorage.removeItem(SYNC_CODE_KEY);
+    syncCode = null;
+    setCodeUi();
+    renderPage();
+    status('Código revogado e dados online apagados. A cópia local foi mantida.');
+  } catch (error) {
+    status('Não foi possível revogar o código: ' + (error?.message || String(error)), true);
+  } finally {
+    button.disabled = false;
   }
 }
 
@@ -295,8 +409,8 @@ function validOriginal(html) {
 }
 
 async function saveOriginal() {
-  if (!user) {
-    status('Entra com Google antes de guardar o HTML.', true);
+  if (!validCode(syncCode)) {
+    status('Cria ou liga um código antes de guardar o HTML.', true);
     return;
   }
   const file = el('originalFile').files?.[0];
@@ -309,16 +423,15 @@ async function saveOriginal() {
     return;
   }
   const button = el('saveOriginal');
-  const userId = user.id;
   button.disabled = true;
   try {
     const html = await file.text();
-    if (user?.id !== userId) throw Error('A conta mudou. Entra novamente antes de guardar o HTML.');
     if (!validOriginal(html)) throw Error('Este ficheiro não parece ser o HTML original das abas separadas.');
-    if (!confirm('Guardar o HTML original e o progresso na área privada desta conta Supabase ligada ao Google? Só esta conta poderá ler estes dados.')) return;
+    if (!confirm('Guardar o HTML original e o progresso online associados a este código? Qualquer pessoa com o código poderá aceder a estes dados.')) return;
     htmlContent = html;
-    htmlChanged = true;
+    entries.html = { value: html, changed_at: Math.max(Date.now(), (entries.html?.changed_at || 0) + 1) };
     writeCache();
+    renderPage();
     await syncNow();
   } catch (error) {
     status('Não foi possível guardar o HTML: ' + (error?.message || String(error)), true);
@@ -327,34 +440,11 @@ async function saveOriginal() {
   }
 }
 
-async function signIn() {
-  if (!client) {
-    status('A configuração Supabase não está disponível.', true);
-    return;
-  }
-  try {
-    const { error } = await client.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: window.location.href }
-    });
-    if (error) status('Não foi possível iniciar sessão Google: ' + error.message, true);
-  } catch (error) {
-    status('Não foi possível iniciar sessão Google: ' + (error?.message || String(error)), true);
-  }
-}
-
-async function signOut() {
-  if (!confirm('Terminar a sessão Google neste dispositivo? A cópia privada online será mantida.')) return;
-  try {
-    const { error } = await client.auth.signOut();
-    if (error) status('Não foi possível terminar sessão: ' + error.message, true);
-  } catch (error) {
-    status('Não foi possível terminar sessão: ' + (error?.message || String(error)), true);
-  }
-}
-
-el('googleSignIn').addEventListener('click', signIn);
-el('googleSignOut').addEventListener('click', signOut);
+el('createCode').addEventListener('click', createCode);
+el('codeForm').addEventListener('submit', useCode);
+el('copyCode').addEventListener('click', copyCode);
+el('forgetCode').addEventListener('click', forgetCode);
+el('revokeCode').addEventListener('click', revokeCode);
 el('saveOriginal').addEventListener('click', saveOriginal);
 el('originalFile').addEventListener('change', () => {
   el('saveOriginal').disabled = !el('originalFile').files?.length;
@@ -365,28 +455,47 @@ el('replaceOriginal').addEventListener('click', () => {
 });
 el('syncNow').addEventListener('click', syncNow);
 window.addEventListener('online', () => {
-  if (user && htmlContent) syncNow();
+  if (validCode(syncCode)) syncNow();
 });
 
 async function initialize() {
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('./sw.js').catch(error => status('A página funciona, mas não foi possível ativar o modo offline: ' + error.message, true));
   }
+  setCodeUi();
   if (!configured) {
-    el('googleSignIn').disabled = true;
+    el('createCode').disabled = true;
+    el('useCode').disabled = true;
     status('A configuração Supabase não está disponível.', true);
     return;
   }
   try {
     client = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
-    client.auth.onAuthStateChange((_event, session) => {
-      setTimeout(() => loadAccount(session), 0);
-    });
-    const { data, error } = await client.auth.getSession();
+    const savedCode = localStorage.getItem(SYNC_CODE_KEY);
+    if (!validCode(savedCode)) {
+      status('Cria um código novo ou usa o código que guardaste noutro dispositivo.');
+      return;
+    }
+    await activateCode(savedCode, false, false);
+    if (!navigator.onLine) {
+      status(htmlContent
+        ? 'A usar a cópia local. A sincronização retoma quando houver Internet.'
+        : 'Código carregado. Liga à Internet para descarregar o HTML e o progresso.');
+      return;
+    }
+    const { data, error } = await client.rpc('ganley_sync_code_exists', { p_sync_code: savedCode }, { auth: false });
     if (error) throw error;
-    await loadAccount(data.session);
+    if (data !== true) {
+      localStorage.removeItem(SYNC_CODE_KEY);
+      syncCode = null;
+      setCodeUi();
+      renderPage();
+      status('Este código já não existe. A cópia local foi mantida; cria ou usa outro código.', true);
+      return;
+    }
+    await syncNow();
   } catch (error) {
-    status('Não foi possível iniciar a aplicação: ' + (error?.message || String(error)), true);
+    status('Não foi possível iniciar a sincronização: ' + (error?.message || String(error)), true);
   }
 }
 
