@@ -93,7 +93,7 @@ function snapshots() {
 
 function bridgeScript(token) {
   const initial = JSON.stringify(snapshots()).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
-  return `<script>(()=>{const values=${initial};const token=${JSON.stringify(token)};const map=new Map(Object.entries(values));const store={get length(){return map.size},key(i){return Array.from(map.keys())[i]??null},getItem(k){return map.has(String(k))?map.get(String(k)):null},setItem(k,v){k=String(k);v=String(v);map.set(k,v);parent.postMessage({type:"ganley-storage",token,key:k,value:v},"*")},removeItem(k){k=String(k);map.delete(k);parent.postMessage({type:"ganley-storage",token,key:k,value:null},"*")},clear(){map.clear();parent.postMessage({type:"ganley-clear",token},"*")}};window.__ganleyStorage=store;parent.postMessage({type:"ganley-ready",token},"*")})();</script>`;
+  return `<script>(()=>{const values=${initial};const token=${JSON.stringify(token)};const map=new Map(Object.entries(values));const store={get length(){return map.size},key(i){return Array.from(map.keys())[i]??null},getItem(k){return map.has(String(k))?map.get(String(k)):null},setItem(k,v){k=String(k);v=String(v);map.set(k,v);parent.postMessage({type:"ganley-storage",token,key:k,value:v},"*")},removeItem(k){k=String(k);map.delete(k);parent.postMessage({type:"ganley-storage",token,key:k,value:null},"*")},clear(){map.clear();parent.postMessage({type:"ganley-clear",token},"*")}};try{Object.defineProperty(window,"localStorage",{configurable:true,value:store})}catch(error){parent.postMessage({type:"ganley-storage-error",token,message:error.message},"*");throw error}parent.postMessage({type:"ganley-ready",token},"*")})();</script>`;
 }
 
 function renderPage() {
@@ -103,9 +103,8 @@ function renderPage() {
     return;
   }
   const frame = el('pageFrame');
-  const html = htmlContent.replace(/\blocalStorage\b/g, 'window.__ganleyStorage');
   frameToken = Array.from(crypto.getRandomValues(new Uint32Array(4)), value => value.toString(36)).join('-');
-  frame.srcdoc = html.replace(/<\/head>/i, bridgeScript(frameToken) + '</head>');
+  frame.srcdoc = htmlContent.replace(/<\/head>/i, bridgeScript(frameToken) + '</head>');
   el('uploadPanel').classList.add('hidden');
   el('pagePanel').classList.remove('hidden');
 }
@@ -159,6 +158,8 @@ window.addEventListener('message', event => {
     entries = {};
     writeCache();
     queueSync();
+  } else if (message?.type === 'ganley-storage-error') {
+    status('O navegador não permitiu ligar o armazenamento privado: ' + message.message, true);
   }
 });
 
